@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pfister (TPC) — Etapa 1: Paleta & 1 Pirâmide por vez</title>
+  <style>
+    :root{
+      --cell-size: 86px;
+      --bg:#f7f7fb; --ink:#1f2937; --muted:#6b7280; --card:#ffffff; --brand:#2563eb;
+      --cell:#eef2ff; --cell-hover:#e5e7ff;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{margin:0; font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji","Segoe UI Emoji"; background:var(--bg); color:var(--ink)}
+    header{position:sticky;top:0;z-index:10;background:var(--card); border-bottom:1px solid #c7cacf}
+    .wrap{max-width:1100px;margin:0 auto;padding:14px 18px}
+    h1{font-size:18px;margin:0}
+
+    /* Layout principal: paleta lateral + pirâmide */
+    .workarea{ display:grid; grid-template-columns: 220px 1fr; gap:14px; align-items:start; }
+    @media (max-width: 720px){ .workarea{ grid-template-columns: 1fr; } }
+
+    .sidebar{ position: sticky; top:64px; align-self:start; display:flex; flex-direction:column; gap:12px }
+    .card{background:var(--card); border:1px solid #e5e7eb; border-radius:14px; padding:14px}
+
+    /* Paleta lateral */
+    .palette-side{ display:flex; flex-wrap:wrap; gap:6px; align-items:flex-start }
+    .chip{width:32px; height:32px; border-radius:8px; border:1px solid rgba(0,0,0,.08); cursor:grab; flex:0 0 auto}
+    .chip[draggable="true"]:active{cursor:grabbing}
+
+    /* Pirâmide */
+    .board{display:flex; flex-direction:column; gap:10px}
+    .board h4{margin:0; font-size:15px; color:var(--muted)}
+    .mini{display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted)}
+    .mini .dot{width:10px; height:10px; border-radius:999px; background:#e5e7eb}
+
+    .pyramid{display:flex; flex-direction:column; align-items:center; gap:0; padding:14px; border:0.5px dashed #e5e7eb; border-radius:8px; background:#fff;}
+    .row-cells{display:flex; gap:0}
+    .cell{
+      width:var(--cell-size); height:var(--cell-size);
+      border:0.2px solid #e5e7eb;
+      background:var(--cell);
+      border-radius:2px;
+      position:relative;
+      transition:transform .08s;
+    }
+    .cell.drag-over{ outline:2px solid var(--cell-hover); outline-offset:-2px; transform:scale(1.02) }
+    .cell .placed{ position:absolute; inset:0; border:0.5px solid #e5e7eb; border-radius:2px; cursor:grab; }
+    .cell .placed:active{ cursor:grabbing }
+
+    .analysis{margin-top:8px; font-size:12px; color:var(--muted)}
+    .analysis b{color:#111}
+
+    @media (max-width:520px){ :root{ --cell-size: 56px; } }
+
+    /* Lixeira */
+    .trash{ background:#fff; border:2px dashed #e5e7eb; border-radius:12px; padding:12px; text-align:center }
+    .trash.over{ border-color:#94a3b8; background:#f8fafc }
+
+    /* Modal resumo */
+    .modal-backdrop{ position:fixed; inset:0; background:rgba(0,0,0,.35); display:none; align-items:center; justify-content:center; z-index:50 }
+    .modal{ background:#fff; border-radius:14px; padding:18px; width:min(780px, 94vw); border:1px solid #e5e7eb }
+    .modal h3{ margin:0 0 10px; font-size:18px }
+    .modal .grid{ display:grid; grid-template-columns: 1fr 1fr; gap:12px }
+    .modal .row{ font-size:14px; padding:8px; border:1px solid #eef2f7; border-radius:10px }
+    .modal .actions{ margin-top:12px; display:flex; justify-content:flex-end; gap:8px }
+
+    .btn{appearance:none; border:1px solid #e5e7eb; background:#fff; color:#111; border-radius:12px; padding:10px 14px; font-size:14px; cursor:pointer}
+    .btn.primary{background:linear-gradient(180deg,#2b6ef3,#2252c9); color:#fff; border-color:#1d4ed8; box-shadow:0 6px 16px rgba(37,99,235,.22); padding:12px 18px; font-weight:600}
+    .btn.primary#nextBoard{font-size:15px; letter-spacing:.2px; border-radius:14px}
+    .btn.primary#nextBoard.pulse{animation:pulse 1.2s ease-in-out infinite}
+    @keyframes pulse{0%{transform:translateZ(0) scale(1)}50%{transform:translateZ(0) scale(1.015)}100%{transform:translateZ(0) scale(1)}}
+    .msg{margin:10px 0;padding:10px;border-radius:8px;font-size:14px}
+.okbox{background:#ecfdf5;border:1px solid #86efac;color:#065f46}
+.errbox{background:#fef2f2;border:1px solid #fecaca;color:#7f1d1d}
+.warnbox{background:#fffbeb;border:1px solid #fde68a;color:#92400e}
+
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap" style="display:flex; align-items:center; gap:16px; justify-content:space-between">
+      <h1>Pfister (TPC) — Etapa 1</h1>
+      <div class="toolbar" aria-label="Navegação" style="display:flex; gap:10px">
+        <button class="btn primary" id="nextBoard" style="display:none">Próxima pirâmide</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap" style="padding-top:14px; padding-bottom:32px">
+    <div id="alert" class="msg" style="display:none"></div>
+
+    <section class="workarea">
+      <!-- Lateral: paleta + lixeira -->
+      <aside class="sidebar">
+        <div class="card">
+          <h3 style="margin:0 0 8px; font-size:14px">Cores (arraste para a pirâmide)</h3>
+          <div class="palette-side" id="paletteSide" aria-label="Paleta de cores"></div>
+        </div>
+        <div class="card trash" id="trash" aria-label="Lixeira">
+          <strong>Remover cor</strong>
+          <div style="font-size:12px; color:var(--muted)">Arraste o bloco aqui para excluir</div>
+        </div>
+      </aside>
+
+      <!-- Conteúdo: pirâmide -->
+      <section class="card" style="min-width:0">
+        <div class="board">
+          <h4 id="boardTitle" aria-live="polite">
+            Pirâmide <span id="boardIndex">1</span>
+            <span class="mini"><span class="dot" id="dot"></span><span id="filled">0</span>/15</span>
+          </h4>
+          <div class="pyramid" id="pyramid" aria-label="Pirâmide ativa"></div>
+          <div class="analysis" id="analysis"></div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <!-- Modal Resumo -->
+  <div class="modal-backdrop" id="summaryModal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="summaryTitle">
+      <h3 id="summaryTitle">Resumo das 3 pirâmides</h3>
+      <div id="summaryBody" class="grid"></div>
+      <div class="actions">
+  <div class="small" id="sendStatus"></div>
+  <div style="display:flex; gap:8px">
+    <button class="btn" id="closeSummary">Fechar</button>
+    <button class="btn primary" id="sendResults" title="Enviar para a planilha" style="display:none">Enviar resultados</button>
+  </div>
+</div>
+
+    </div>
+  </div>
+
+  <script>
+    /*************************************
+     * PFISTER (TPC) — ETAPA 1 (versão clínica)
+     * Ajustes desta versão:
+     * 1) Pirâmide SEMPRE cabe na tela (ajuste por largura e por altura do viewport)
+     * 2) Modo vertical pela 2ª colocação: abaixo = Descendente; acima = Ascendente
+     * 3) Horizontal por >50% dos movimentos na MESMA linha: Direta / Inversa / 50-50 = Alternada
+     * 4) "Simétrica (extremos)" quando pares consecutivos 3A-3C, 4A-4D, 5A-5E (ou invertido), em pelo menos 2 dessas linhas
+     * 5) "Diagonal" quando preenchida 1A-2A-3A-4A-5A OU 1A-2B-3C-4D-5E (ordem livre; espelho vale)
+     * 6) "Em manto (processo)" quando TODAS as extremidades são colocadas antes do 1º centro
+     *************************************/
+    // === HELPERS iguais ao fluxo "borderline" ===
+const $ = s => document.querySelector(s);
+const qs = k => new URLSearchParams(location.search).get(k) || "";
+const onlyDigits = s => (s||"").replace(/\D+/g,"");
+
+function setBox(sel, text, kind="ok"){
+  const el = document.querySelector(sel); if(!el) return;
+  el.textContent = text;
+  el.className = "msg " + (kind==="ok" ? "okbox" : kind==="warn" ? "warnbox" : "errbox");
+  el.style.display = "block";
+}
+function hideBox(sel){
+  const el = document.querySelector(sel); if(el){ el.style.display="none"; el.textContent=""; }
+}
+
+// mantém seus GET/sheetSearch/sheetCreate/sheetPatchBy como estão
+// (opcional) se quiser padronizar como no outro arquivo, crie POST/PATCH wrappers.
+// Atualize APENAS o redirecionamento para sempre carregar o token:
+function goPortalWithToken(){
+  const TOKEN = qs("token");
+  try{
+    const u = new URL(PORTAL_URL, location.href);
+    if (TOKEN) u.searchParams.set("token", TOKEN);
+    location.href = u.toString();
+  }catch(_){
+    const sep = PORTAL_URL.includes("?") ? "&" : "?";
+    location.href = PORTAL_URL + (TOKEN ? sep + "token=" + encodeURIComponent(TOKEN) : "");
+  }
+}
+
+
+const SHEETDB_BASE = "https://sheetdb.io/api/v1/8pmdh33s9fvy8";
+const SHEETS = { PATIENTS:"Patients", TOKENS:"LinkTokens", SCORES:"Scores_PFISTER" };
+const CODE = "PFISTER";
+const PORTAL_URL = "https://integradaneuropsicologia.github.io/formularios/";
+const RELEASE_KEYS = ["PFISTER"];
+
+const TOKEN = qs("token");
+async function GET(url){ const r=await fetch(url); if(!r.ok) throw new Error("HTTP "+r.status); return r.json(); }
+async function sheetSearch(sheet, params){ const usp = new URLSearchParams(params); return GET(`${SHEETDB_BASE}/search?sheet=${encodeURIComponent(sheet)}&${usp.toString()}`); }
+async function sheetCreate(sheet, row){ const r = await fetch(`${SHEETDB_BASE}?sheet=${encodeURIComponent(sheet)}`, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ data:[row] }) }); if(!r.ok) throw new Error(await r.text()); return r.json(); }
+async function sheetPatchBy(sheet, column, value, data){ const r = await fetch(`${SHEETDB_BASE}/${encodeURIComponent(column)}/${encodeURIComponent(value)}?sheet=${encodeURIComponent(sheet)}`, { method:"PATCH", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ data }) }); if(!r.ok) throw new Error(await r.text()); return r.json(); }
+function goPortalWithToken(){ try{ const u = new URL(PORTAL_URL, location.href); if (TOKEN) u.searchParams.set("token", TOKEN); location.href = u.toString(); } catch(_){ const sep = PORTAL_URL.includes("?") ? "&" : "?"; location.href = PORTAL_URL + (TOKEN ? sep + "token=" + encodeURIComponent(TOKEN) : ""); } }
+
+let patient=null, tokenRow=null, CPF="";
+
+(async function boot(){
+  try{
+    if (!TOKEN) {
+    document.body.innerHTML = `
+      <div class="wrap">
+        <div class="card">
+          <div class="msg errbox">Link inválido (sem token). Solicite um novo link.</div>
+        </div>
+      </div>`;
+    return;
+  }
+
+    const trows = await sheetSearch(SHEETS.TOKENS, { token: TOKEN });
+    if(!trows?.length) throw new Error("Token inválido ou expirado.");
+    tokenRow = trows[0];
+    const disabled = String(tokenRow.disabled||"não").toLowerCase()==="sim";
+    const expired  = tokenRow.expires_at && (Date.parse(tokenRow.expires_at) < Date.now());
+    if(disabled || expired) throw new Error("Token desativado/expirado. Peça um novo link.");
+
+    // valida paciente
+    CPF = onlyDigits(tokenRow.cpf||"");
+    if(!CPF) throw new Error("Token sem CPF vinculado.");
+    const prows = await sheetSearch(SHEETS.PATIENTS, { cpf: CPF });
+    if(!prows?.length) throw new Error("Paciente não encontrado.");
+    patient = prows[0];
+
+    // checa liberação específica deste protocolo
+    const allowed = String(patient[CODE]||"").toLowerCase()==="sim";
+    if(!allowed){
+      setBox("#alert","Este formulário não está liberado para você. Entre em contato com o consultório.","err");
+      return;
+    }
+
+    // bloqueia duplicados (flag no Patients OU registro no Scores)
+    const flagDone = String(patient[`${CODE}_FEITO`]||"").toLowerCase()==="sim";
+    const already  = await sheetSearch(SHEETS.SCORES, { cpf: CPF, code: CODE });
+    if(flagDone || (already && already.length)){
+      setBox("#alert","Você já respondeu este formulário. Voltando ao portal…","ok");
+      setTimeout(goPortalWithToken, 1200);
+      return;
+    }
+
+    // tudo certo → limpar avisos e seguir com a UI
+    hideBox("#alert");
+
+    // continua seu fluxo normal
+    enforceActiveBoardProgression();
+    buildPaletteSide();
+    buildActivePyramid();
+    enableTrash();
+
+    const nextBtn = $('#nextBoard');
+    if(nextBtn){
+      nextBtn.addEventListener('click', ()=>{
+        if(activeBoard<3){
+          if(isBoardComplete(activeBoard)) goBoard(activeBoard+1);
+        } else {
+          if(allBoardsComplete()) showSummary();
+        }
+      });
+    }
+
+    const closeBtn = $('#closeSummary');
+    if(closeBtn){
+      closeBtn.addEventListener('click', ()=> { const m=$('#summaryModal'); if(m) m.style.display='none'; });
+    }
+    const backdrop = $('#summaryModal');
+    if(backdrop){
+      backdrop.addEventListener('click', (e)=>{ if(e.target.id==='summaryModal'){ backdrop.style.display='none'; } });
+    }
+
+  }catch(err){
+    console.error(err);
+    setBox("#alert", err.message || "Falha ao abrir o formulário. Tente novamente mais tarde.", "err");
+  }
+})();
+   
+    const $$ = sel => document.querySelectorAll(sel);
+    const SHOW_LIVE_ANALYSIS = false; // não exibir análises no front; só no resumo final
+
+    // Paleta fixa
+    const FIXED_PALETTE = [
+      { key:'branco',  label:'Branco',  shades:['#FFFFFF'] },
+      { key:'preto',   label:'Preto',   shades:['#000000'] },
+      { key:'cinza',   label:'Cinza',   shades:['#75787b'] },
+      { key:'azul',    label:'Azul',    shades:['#9bcbeb','hsl(186, 100%, 27%)','#007dba','#002d72'] },
+      { key:'violeta', label:'Violeta', shades:['#ad96dc','#8a1b61','#5e366e'] },
+      { key:'vermelho',label:'Vermelho',shades:['#f67599','#d50032','#ab2328','#802f2d'] },
+      { key:'laranja', label:'Laranja', shades:['#ff8f1c','#fe5000'] },
+      { key:'amarelo', label:'Amarelo', shades:['#f7ea48','#ffb500'] },
+      { key:'marrom',  label:'Marrom',  shades:['#864a33','#4f2c1d'] },
+      { key:'verde',   label:'Verde',   shades:['#c4d600','#43b02a','#009639','#22372b'] }
+    ];
+
+    // Estado principal
+    let PALETTE = FIXED_PALETTE;
+    let activeBoard = +(localStorage.getItem('pfister_active_board') || '1'); // 1..3
+
+    // Mantemos o estado de TODAS as pirâmides fora do DOM
+    let BOARDS_STATE = {1:{cells:[]}, 2:{cells:[]}, 3:{cells:[]}};
+    let boardSeq = {1:[],2:[],3:[]}; // sequência de colocação
+    let boardStep = {1:0,2:0,3:0};
+
+    // Utils
+    function safeParse(s){ try{ return JSON.parse(s); }catch(_){ return null; } }
+    function shuffle2(arr){ const a=[...arr]; for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+    const rowsIdx = [1,2,3,4,5];
+    const letters = ['A','B','C','D','E'];
+    const slotLabel = (r,c)=> `${r}${letters[c-1]}`; // 1A..5E
+
+    // ===== Regras: nenhuma pirâmide pode ficar sem ser preenchida =====
+    function boardFilledCount(n){ return (BOARDS_STATE[n]?.cells?.length)||0; }
+    function isBoardComplete(n){ return boardFilledCount(n)===15; }
+    function allBoardsComplete(){ return isBoardComplete(1)&&isBoardComplete(2)&&isBoardComplete(3); }
+    function firstIncompleteBoard(){ for(let i=1;i<=3;i++){ if(!isBoardComplete(i)) return i; } return 3; }
+    function enforceActiveBoardProgression(){
+      const target = firstIncompleteBoard();
+      if(activeBoard>target){ activeBoard = target; localStorage.setItem('pfister_active_board', String(activeBoard)); }
+    }
+
+    // ===== PALLETE UI (achatada e aleatória) =====
+    function buildPaletteSide(){
+      const box = $('#paletteSide'); if(!box) return;
+      box.innerHTML='';
+      const flat = [];
+      PALETTE.forEach(group=> group.shades.forEach((hex,i)=> flat.push({key:group.key,label:group.label,hex,shadeIndex:i})));
+      const shuffled = shuffle2(flat);
+      shuffled.forEach(item=>{
+        const chip = document.createElement('div');
+        chip.className='chip';
+        chip.draggable = true;
+        chip.style.background = item.hex;
+        chip.dataset.key = item.key;
+        chip.dataset.label = item.label;
+        chip.dataset.hex = item.hex;
+        chip.dataset.shadeIndex = String(item.shadeIndex);
+        chip.title = item.label;
+        chip.setAttribute('aria-label', `${item.label} tom ${item.shadeIndex+1}`);
+        chip.addEventListener('dragstart', e=>{
+          const payload = { type:'palette-chip', key:item.key, label:item.label, hex:item.hex, shadeIndex:item.shadeIndex };
+          e.dataTransfer.setData('text/plain', JSON.stringify(payload));
+          e.dataTransfer.setData('text', JSON.stringify(payload));   // Fallback
+          e.dataTransfer.effectAllowed = 'copyMove';
+        });
+        box.appendChild(chip);
+      });
+    }
+
+    // ===== PIRÂMIDE (somente a ativa no DOM) =====
+    function buildActivePyramid(){
+      const idxEl = $('#boardIndex'); if(idxEl) idxEl.textContent = String(activeBoard);
+      const pyr = $('#pyramid'); if(!pyr) return;
+      pyr.innerHTML='';
+      const rows = [1,2,3,4,5];
+      rows.forEach(n=>{
+        const r = document.createElement('div'); r.className='row-cells';
+        for(let i=0;i<n;i++){
+          const cell = document.createElement('div');
+          cell.className='cell';
+          cell.dataset.board = String(activeBoard);
+          cell.dataset.slot = `${n}-${i+1}`; // interno para grid
+          cell.dataset.label = slotLabel(n, i+1); // 1A..5E
+          cell.setAttribute('aria-label', `célula ${slotLabel(n, i+1)} (linha ${n}, coluna ${i+1})`);
+          enableDrop(cell);
+          r.appendChild(cell);
+        }
+        pyr.appendChild(r);
+      });
+      // Reconstroi a partir do estado salvo
+      (BOARDS_STATE[activeBoard]?.cells||[]).forEach(c=>{
+        const cell = document.querySelector(`.cell[data-slot="${c.slot}"]`);
+        if(cell) placeChip(cell, c.hex, c.key, c.label, c.shadeIndex, c.step, /*silent*/true);
+      });
+      updateCounts();
+      renderAnalysisActive();
+      updateNavVisibility();
+      setCellSize();
+    }
+
+    // ===== Responsivo: garantir que CAIBA NA TELA (largura E altura) =====
+    const debounce = (fn, ms=120) => { let t; return (...args)=>{ clearTimeout(t); t=setTimeout(()=>fn(...args), ms); }; };
+    // Mantém tamanho estável: limita por largura E por altura do viewport
+function setCellSize(){
+  const pyr = document.querySelector('#pyramid'); if(!pyr) return;
+  const w = pyr.clientWidth || pyr.getBoundingClientRect().width || 430;
+  const sizeByWidth = Math.max(40, Math.floor((w - 8) / 5));
+  const header = document.querySelector('header');
+  const headerH = header ? header.offsetHeight : 0;
+  const reserved = headerH + 64;
+  const maxH = Math.max(220, window.innerHeight - reserved);
+  const sizeByHeight = Math.max(40, Math.floor((maxH - 28) / 5));
+  const size = Math.min(sizeByWidth, sizeByHeight);
+  document.documentElement.style.setProperty('--cell-size', size + 'px');
+}
+window.addEventListener('resize', debounce(setCellSize, 80));
+window.addEventListener('orientationchange', debounce(setCellSize, 120));
+
+
+function overallColorCounts(){
+  const counts = {};
+  for(let b=1;b<=3;b++){
+    (BOARDS_STATE[b]?.cells||[]).forEach(c=>{
+      counts[c.key] = (counts[c.key]||0)+1;
+    });
+  }
+  return counts;
+}
+function overallColorPercentages(){
+  const counts = overallColorCounts();
+  const total = Object.values(counts).reduce((a,b)=>a+b,0);
+  const out = {};
+  Object.keys(counts).sort().forEach(k=>{
+    const pct = total? (counts[k]/total)*100 : 0;
+    out[k] = { count: counts[k], pct: Math.round(pct*10)/10 };
+  });
+  return { total, byColor: out };
+}
+
+    function enableDrop(el){
+      el.addEventListener('dragover', e=>{ e.preventDefault(); e.dataTransfer.dropEffect = 'move'; el.classList.add('drag-over'); });
+      el.addEventListener('dragleave', ()=> el.classList.remove('drag-over'));
+      el.addEventListener('drop', e=>{
+        e.preventDefault(); el.classList.remove('drag-over');
+        let data = null; const txt = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text');
+        try{ data = JSON.parse(txt); }catch(_){ }
+        const idFallback = e.dataTransfer.getData('text/id') || e.dataTransfer.getData('text');
+
+        if(data && data.type==='palette-chip'){
+          if(el.querySelector('.placed')) return; // não substitui direto
+          placeChip(el, data.hex, data.key, data.label, data.shadeIndex);
+          return;
+        }
+        let fromEl = null;
+        if(data && data.type==='placed-chip' && data.fromId){ fromEl = document.getElementById(data.fromId); }
+        else if(idFallback){ const maybe = document.getElementById(idFallback); if(maybe && maybe.classList.contains('placed')) fromEl = maybe; }
+        if(!fromEl) return;
+
+        const toCell   = el; const fromCell = fromEl.parentElement; if(toCell === fromCell) return;
+        const b = activeBoard;
+        if(!toCell.querySelector('.placed')){
+          toCell.appendChild(fromEl);
+          boardStep[b] += 1; fromEl.dataset.step = String(boardStep[b]);
+          const [r,c] = toCell.dataset.slot.split('-').map(Number);
+          boardSeq[b].push({step:boardStep[b], row:r, col:c, label:slotLabel(r,c), color:fromEl.dataset.key, shade:+fromEl.dataset.shadeIndex, hex:fromEl.dataset.hex, move:true});
+        } else {
+          const targetEl = toCell.querySelector('.placed');
+          const [rTo,cTo]   = toCell.dataset.slot.split('-').map(Number);
+          toCell.appendChild(fromEl); fromCell.appendChild(targetEl);
+          boardStep[b] += 1; fromEl.dataset.step = String(boardStep[b]);
+          boardSeq[b].push({step:boardStep[b], row:rTo, col:cTo, label:slotLabel(rTo,cTo), color:fromEl.dataset.key, shade:+fromEl.dataset.shadeIndex, hex:fromEl.dataset.hex, swap:true});
+        }
+        captureActiveBoard(); updateCounts(); saveDraft(false); renderAnalysisActive();
+      });
+    }
+
+    function placeChip(cell, hex, key, label, shadeIndex, step=null, silent=false){
+      const div = document.createElement('div');
+      div.className='placed';
+      div.style.background = hex;
+      const uid = `pl-${Math.random().toString(36).slice(2,9)}`; div.id = uid; div.draggable = true;
+      div.dataset.hex = hex; div.dataset.key = key; div.dataset.label = label; div.dataset.shadeIndex = shadeIndex;
+      const b = activeBoard;
+      if(!silent){ boardStep[b]+=1; div.dataset.step = String(boardStep[b]); }
+      else { div.dataset.step = String(step ?? 999); }
+      const [r,c] = cell.dataset.slot.split('-').map(Number);
+      if(!silent){ boardSeq[b].push({step:boardStep[b], row:r, col:c, label:slotLabel(r,c), color:key, shade:+shadeIndex, hex}); }
+      div.addEventListener('dragstart', e=>{
+        const payload = { type:'placed-chip', fromId: uid };
+        e.dataTransfer.setData('text/plain', JSON.stringify(payload));
+        e.dataTransfer.setData('text', JSON.stringify(payload));
+        e.dataTransfer.setData('text/id', uid);
+        e.dataTransfer.dropEffect = 'move'; e.dataTransfer.effectAllowed = 'move';
+      });
+      cell.appendChild(div);
+      captureActiveBoard(); updateCounts(); saveDraft(false); renderAnalysisActive();
+    }
+
+    function captureActiveBoard(){
+      const cells=[];
+      const pyrCells = document.querySelectorAll('.pyramid .cell');
+      if(!pyrCells || !pyrCells.length){ BOARDS_STATE[activeBoard] = { cells: [] }; return; }
+      pyrCells.forEach(cell=>{
+        const placed = cell.querySelector('.placed');
+        if(placed){ cells.push({ slot: cell.dataset.slot, key: placed.dataset.key, label: placed.dataset.label, hex: placed.dataset.hex, shadeIndex: Number(placed.dataset.shadeIndex), step: Number(placed.dataset.step||999) }); }
+      });
+      BOARDS_STATE[activeBoard] = { cells };
+    }
+
+    function enableTrash(){
+      const trash = document.getElementById('trash'); if(!trash) return;
+      const allow = (e)=>{ e.preventDefault(); e.dataTransfer.dropEffect = 'move'; trash.classList.add('over'); };
+      trash.addEventListener('dragenter', allow);
+      trash.addEventListener('dragover',  allow);
+      trash.addEventListener('dragleave', ()=> trash.classList.remove('over'));
+      trash.addEventListener('drop', (e)=>{
+        e.preventDefault(); trash.classList.remove('over');
+        let data = null; const txt = e.dataTransfer.getData('text/plain'); try{ data = JSON.parse(txt); }catch(_){ }
+        const idFallback = e.dataTransfer.getData('text/id') || e.dataTransfer.getData('text');
+        let el = null;
+        if(data && data.type==='placed-chip' && data.fromId){ el = document.getElementById(data.fromId); }
+        else if(idFallback){ const maybe = document.getElementById(idFallback); if(maybe && maybe.classList.contains('placed')) el = maybe; }
+        if(el){ el.remove(); captureActiveBoard(); updateCounts(); saveDraft(false); renderAnalysisActive(); }
+      });
+    }
+
+    // ===== Contadores & Navegação =====
+    function updateCounts(){
+      const filled = document.querySelectorAll('.pyramid .placed').length;
+      const filledEl = $('#filled'); if(filledEl) filledEl.textContent = filled;
+      const dot = $('#dot'); if(dot){ const ratio = filled/15; dot.style.background = ratio===1 ? '#22c55e' : (ratio>=0.5 ? '#f59e0b' : '#e5e7eb'); }
+    }
+
+    function updateNavVisibility(){
+      const btnNext = $('#nextBoard'); if(!btnNext) return;
+      const filledActive = document.querySelectorAll('.pyramid .placed').length;
+      if(activeBoard < 3){
+        if(filledActive===15){
+          btnNext.style.display='inline-block';
+          btnNext.textContent = `Próxima pirâmide (${activeBoard+1}/3)`;
+          btnNext.classList.add('pulse');
+        } else {
+          btnNext.style.display='none';
+          btnNext.classList.remove('pulse');
+        }
+      } else { // activeBoard === 3
+        if(allBoardsComplete()){
+          btnNext.style.display='inline-block';
+          btnNext.textContent = 'Concluir';
+          btnNext.classList.add('pulse');
+        } else {
+          btnNext.style.display='none';
+          btnNext.classList.remove('pulse');
+        }
+      }
+    }
+
+    function goBoard(n){
+      activeBoard = Math.min(3, Math.max(1, n));
+      localStorage.setItem('pfister_active_board', String(activeBoard));
+      buildActivePyramid();
+      window.scrollTo({top:0, behavior:'smooth'});
+    }
+
+    // ===== Persistência mínima =====
+    function getState(){ captureActiveBoard(); return { activeBoard, boards: BOARDS_STATE, seq: boardSeq, steps: boardStep }; }
+    function setState(state){ activeBoard = state.activeBoard||1; localStorage.setItem('pfister_active_board', String(activeBoard)); BOARDS_STATE = state.boards || {1:{cells:[]},2:{cells:[]},3:{cells:[]}}; boardSeq = state.seq || {1:[],2:[],3:[]}; boardStep = state.steps || {1:0,2:0,3:0}; enforceActiveBoardProgression(); buildActivePyramid(); }
+    function saveDraft(show=false){ const data = getState(); localStorage.setItem('pfister_draft_v2', JSON.stringify(data)); if(show) alert('Rascunho salvo.'); }
+
+    // ===== Análises (Aspecto formal baseado em CORES finais) =====
+    function buildGridFromBoard(n){
+      const grid = rowsIdx.map(r=> Array.from({length:r},()=>null));
+      (BOARDS_STATE[n]?.cells||[]).forEach(c=>{ const [r,c2] = c.slot.split('-').map(Number); grid[r-1][c2-1] = {color:c.key, shade:c.shadeIndex, hex:c.hex, step:c.step}; });
+      return grid;
+    }
+    function buildGridActive(){ return buildGridFromBoard(activeBoard); }
+
+    function symmetryScore(grid){ let tot=0, ok=0; grid.forEach((row)=>{ const n=row.length; for(let c=0;c<Math.floor(n/2);c++){ tot++; const a=row[c], b=row[n-1-c]; if(a&&b&&a.color===b.color) ok++; } }); return tot? ok/tot : 0; }
+    function layersByColorRatio(grid){ let ok=0; grid.forEach(row=>{ if(row.every(x=> x && row[0] && x.color===row[0].color)) ok++; }); return ok/5; }
+    function isAlternatedPattern(grid){
+      const colors = new Set(); grid.forEach(r=> r.forEach(x=>{ if(x) colors.add(x?.color); })); if(colors.size!==2) return false;
+      let okRows=0; grid.forEach(row=>{ const seq=row.map(x=> x? x.color : null); let alt=true; for(let i=1;i<seq.length;i++){ if(!seq[i]||!seq[i-1]||seq[i]===seq[i-1]) { alt=false; break; } } if(alt) okRows++; });
+      return okRows>=3;
+    }
+    function isEscada(grid){ for(let r=1;r<=3;r++){ for(let c=1;c<=r;c++){ const a=grid[r-1][c-1]; const b=grid[r][c-1]; const d=grid[r][c]; if(a&&b&&d&&a.color===b.color&&a.color===d.color) return true; } } return false; }
+    function detectMantoByColors(grid){
+      // MANTO (pelas CORES finais): perímetro todo de uma cor e miolo de outra
+      const perim=[]; for(let c=1;c<=5;c++) perim.push([5,c]); perim.push([4,1],[4,4],[3,1],[3,3],[2,1],[2,2],[1,1]);
+      const inside=[]; for(let r=3;r<=5;r++){ for(let c=1;c<=r;c++){ const isEdge=(c===1||c===r||r===5); if(!isEdge) inside.push([r,c]); } }
+      const pv = perim.map(([r,c])=> grid[r-1][c-1]).filter(Boolean); const iv = inside.map(([r,c])=> grid[r-1][c-1]).filter(Boolean);
+      if(pv.length!==perim.length || iv.length!==inside.length) return null;
+      const pColor=pv[0].color, iColor=iv[0].color; const perimOk=pv.every(v=>v.color===pColor), insideOk=iv.every(v=>v.color===iColor);
+      if(!perimOk||!insideOk||pColor===iColor) return null; const top = grid[0][0]; const tipo = (top && top.color===pColor) ? 'manto fechado' : 'manto aberto';
+      return {tipo, perim:pColor, miolo:iColor};
+    }
+    function whiteStats(grid){ const whites=[]; grid.forEach((row,ri)=>{ row.forEach((x,ci)=>{ if(x && (x.color==='branco' || (x.hex||'').toLowerCase()==='#ffffff')) whites.push([ri+1,ci+1]); }); }); return {count:whites.length, coords:whites}; }
+    function rowsSymAvg(grid){ const ratios = grid.map(row=>{ const n=row.length; let tot=0, ok=0; for(let c=0;c<Math.floor(n/2);c++){ const a=row[c], b=row[n-1-c]; if(a&&b){ tot++; if(a.color===b.color) ok++; } } return tot? ok/tot : 0; }).filter(v=>!Number.isNaN(v)); if(!ratios.length) return 0; return ratios.reduce((a,b)=>a+b,0)/ratios.length; }
+
+    function decideAspect(grid){
+      // Escolhe UM grupo e subtipo (heurística simples, baseada em CORES)
+      const symG = symmetryScore(grid);
+      const symRows = rowsSymAvg(grid);
+      const layersRatio = layersByColorRatio(grid);
+      const alt = isAlternatedPattern(grid);
+      const escada = isEscada(grid);
+      const manto = detectMantoByColors(grid);
+      const w = whiteStats(grid);
+      function darknessNorm2(piece){
+        const meta={branco:1,preto:4,cinza:2,azul:3,violeta:3,vermelho:3,laranja:2,amarelo:1,marrom:3,verde:3};
+        const scale = meta[piece.color]||2; return (piece.shade??0)/Math.max(1,scale-1);
+      }
+      let leftDark=0,rightDark=0; grid.forEach((row)=>{ const mid=Math.ceil(row.length/2); row.forEach((x,ci)=>{ if(!x) return; const d=darknessNorm2(x); if(ci+1<=mid) leftDark+=d; else rightDark+=d; }); });
+      const darkImbalance = Math.abs(leftDark-rightDark);
+
+      // 1) ESTRUTURA (maior sofisticação)
+      if(manto){ return {best:{group:'Estrutura', subtype:'em manto'}}; }
+      if(symG>=0.9 || escada){ return {best:{group:'Estrutura', subtype:'simétrica'}}; }
+      if(!manto && symG>=0.30 && symG<=0.75 && layersRatio<0.8){ return {best:{group:'Estrutura', subtype:'assimétrica dinâmica'}}; }
+      if(!manto && symG<0.9 && layersRatio<0.8 && !alt){ return {best:{group:'Estrutura', subtype:'em mosaico'}}; }
+
+      // 2) FORMAÇÃO (intermediário)
+      if(layersRatio>=0.80){ return {best:{group:'Formação', subtype:'em camadas'}}; }
+      if(alt){ return {best:{group:'Formação', subtype:'alternada'}}; }
+      if(symRows>=0.85){ return {best:{group:'Formação', subtype:'simétrica'}}; }
+
+      // 3) TAPETE (cor domina)
+      if(w.count>=1){ return {best:{group:'Tapete', subtype:'furado/rasgado'}}; }
+      if(darkImbalance>=2.0){ return {best:{group:'Tapete', subtype:'desequilibrado'}}; }
+      if(symG>0.25 || symRows>0.4 || layersRatio>0.3){ return {best:{group:'Tapete', subtype:'início de ordem'}}; }
+      return {best:{group:'Tapete', subtype:'puro'}};
+    }
+
+    // ===== Modo de colocação (ORDEM) =====
+    function analyzePlacementForBoard(n){
+      const grid = buildGridFromBoard(n);
+      const asp = decideAspect(grid).best;
+      const seq = (boardSeq[n]||[]).slice().sort((a,b)=> a.step-b.step);
+
+      // --- (2) Vertical pelo 2º lançamento: abaixo=Descendente; acima=Ascendente
+      function verticalBySecond(s){
+        if(s.length<2) return 'Mista';
+        const first = s[0];
+        let second = null;
+        for(let i=1;i<s.length;i++){ if(s[i].row!==first.row){ second = s[i]; break; } }
+        if(!second) return 'Mista';
+        if(second.row>first.row) return 'Descendente';
+        if(second.row<first.row) return 'Ascendente';
+        return 'Mista';
+      }
+      const vertical = verticalBySecond(seq);
+
+      // --- (3) Horizontal por >50% dos movimentos NA MESMA LINHA
+      let dirLR=0, dirRL=0; // left->right / right->left
+      for(let i=1;i<seq.length;i++){
+        const a=seq[i-1], b=seq[i];
+        if(a.row===b.row){ if(b.col>a.col) dirLR++; else if(b.col<a.col) dirRL++; }
+      }
+      let horizontal='Mista';
+      const totalMoves = dirLR + dirRL;
+      if(totalMoves>0){
+        const pctLR = dirLR/totalMoves, pctRL = dirRL/totalMoves;
+        if(pctLR>0.5) horizontal='Direta';
+        else if(pctRL>0.5) horizontal='Inversa';
+        else horizontal='Alternada'; // inclui 50/50
+      }
+
+      // --- (4) Simétrico por EXTREMOS consecutivos em pelo menos 2 linhas (3,4,5)
+      function countExtremeConsecutivePairs(s){
+        let hits=0;
+        [3,4,5].forEach(r=>{
+          let cols=[];
+          s.forEach((p,idx)=>{ if(p.row===r && (p.col===1 || p.col===r)){ cols.push({col:p.col, idx}); } });
+          if(cols.length>=2){
+            // precisa ser consecutivo e colunas opostas
+            for(let i=0;i<cols.length-1;i++){
+              const a=cols[i], b=cols[i+1];
+              if(Math.abs(a.idx-b.idx)===1 && ((a.col===1 && b.col===r) || (a.col===r && b.col===1))){ hits++; break; }
+            }
+          }
+        });
+        return hits;
+      }
+      const simetrica = countExtremeConsecutivePairs(seq) >= 2;
+
+      // --- (5) Diagonal (preenchimento de conjunto específico)
+      const filledSet = new Set((BOARDS_STATE[n]?.cells||[]).map(c=>{
+        const [r,c2] = c.slot.split('-').map(Number); return `${r}-${c2}`; }));
+      const diagCol1 = [1,2,3,4,5].every(r=> filledSet.has(`${r}-1`)); // 1A..5A
+      const diagMain = [1,2,3,4,5].every(r=> filledSet.has(`${r}-${r}`)); // 1A..5E diagonal principal
+      const diagonal = diagCol1 || diagMain;
+
+      // --- (6) Em manto (PROCESSO): TODAS extremidades antes do 1º centro
+      function isPerimeter(r,c){ return (c===1 || c===r || r===5); }
+      const steps = seq.map((p,i)=> ({...p, idx:i}));
+      const perimIdx = steps.filter(p=> isPerimeter(p.row,p.col)).map(p=>p.idx);
+      const innerIdx = steps.filter(p=> !isPerimeter(p.row,p.col)).map(p=>p.idx);
+      let mantoProcess = false;
+      if(innerIdx.length>0 && perimIdx.length>0){
+        const firstInner = Math.min(...innerIdx);
+        const lastPerim  = Math.max(...perimIdx);
+        if(lastPerim < firstInner) mantoProcess = true;
+      }
+
+      // Extras
+      const extras = [];
+      if(simetrica) extras.push('Simétrica (extremos)');
+      if(diagonal) extras.push('Diagonal');
+      if(mantoProcess) extras.push('Em manto (processo)');
+
+      return {vertical, horizontal, alternada: horizontal==='Alternada', simetrica, diagonal, mantoProcess, aspect: asp, extras};
+    }
+
+    function renderAnalysisActive(){
+      // não mostrar análises durante a montagem; apenas manter o botão de próxima pirâmide atualizado
+      const analysisEl = $('#analysis'); if(analysisEl) analysisEl.innerHTML = '';
+      updateNavVisibility();
+      if(!SHOW_LIVE_ANALYSIS) return;
+      // (opcional) caso habilite SHOW_LIVE_ANALYSIS=true no futuro, mostraríamos um resumo aqui.
+      const placement = analyzePlacementForBoard(activeBoard);
+      const extrasTxt = placement.extras.length? ' • '+placement.extras.join(' • ') : '';
+      analysisEl.innerHTML = `<div><b>Modo de colocação</b>: ${placement.vertical} — ${placement.horizontal}${extrasTxt}</div>
+      <div><b>Aspecto</b>: ${placement.aspect.group} — ${placement.aspect.subtype}</div>`;
+    }
+
+    // ===== Resumo final (com Processo de execução) =====
+    function processoExecucao(){
+      const p = [1,2,3].map(i=> analyzePlacementForBoard(i));
+      const pairs = p.map(x=> `${x.vertical}/${x.horizontal}`);
+      const allEqual = pairs.every(v=> v===pairs[0]);
+      const majority = (arr)=>{ const m={}; arr.forEach(v=> m[v]=(m[v]||0)+1); let best=null; for(const k in m){ if(!best||m[k]>m[best]) best=k;} return {key:best,count:m[best]}; };
+      const maj = majority(pairs);
+      const relax = p.filter(x=> x.aspect.group==='Tapete' && (x.horizontal==='Mista' || x.vertical==='Mista')).length;
+
+      if(allEqual) return {tipo:'Metódica/sistemática', desc:'repete o mesmo modo nas 3 pirâmides; trabalho organizado, planejado e rígido.'};
+      if(relax>=2) return {tipo:'Relaxada', desc:'exageradamente desorganizada, escolhas aleatórias; pouca preocupação com precisão.'};
+      if(maj.count>=2) return {tipo:'Ordenada', desc:'há padrão lógico e constância com pequenas variações.'};
+      return {tipo:'Desordenada', desc:'muda muito entre pirâmides e ritmo; difícil acompanhar; pode soar ansioso.'};
+    }
+
+    function summarizeBoard(n){
+      const cells = (BOARDS_STATE[n]?.cells)||[]; const counts = {}; cells.forEach(c=> counts[c.key] = (counts[c.key]||0)+1);
+      const grid = buildGridFromBoard(n); const aspect = decideAspect(grid).best; const placement = analyzePlacementForBoard(n);
+      return {counts, aspect, placement};
+    }
+
+    function placementSequenceLabels(n){
+  const seq = (boardSeq[n]||[])
+    .filter(s=> !s.move && !s.swap)   // ignora moves/swaps
+    .sort((a,b)=> a.step-b.step);
+  return seq.map(s=> s.label.toLowerCase()); // ["1a","2a","2b",...]
+}
+
+
+    function showSummary(){
+  if(!allBoardsComplete()) return;
+  const body = $('#summaryBody'); if(!body) return;
+  body.innerHTML = '';
+
+  // Processo de execução
+  const proc = processoExecucao();
+  const header = document.createElement('div'); 
+  header.className = 'row';
+  header.innerHTML = `<div><b>Processo de execução</b>: ${proc.tipo}</div>
+                      <div style="margin-top:4px">${proc.desc}</div>`;
+  body.appendChild(header);
+
+  // Total (3 pirâmides) – apenas 1 vez
+  renderOverallPercentagesRow();
+
+  // 3 cartões, um por pirâmide
+  for (let i = 1; i <= 3; i++) {
+    const {counts, aspect, placement} = summarizeBoard(i);
+    const seqLabels = placementSequenceLabels(i).join(', ');
+    const colorList = Object.keys(counts).sort()
+      .map(k => `${k}: ${counts[k]}`).join(' • ') || '—';
+
+    const box = document.createElement('div');
+    box.className = 'row';
+    const extrasTxt = placement.extras.length ? ' • ' + placement.extras.join(' • ') : '';
+    box.innerHTML = `<div><b>Pirâmide ${i}</b></div>
+      <div style="margin-top:4px"><b>Modo de colocação</b>: ${placement.vertical} — ${placement.horizontal}${extrasTxt}</div>
+      <div style="margin-top:4px"><b>Aspecto</b>: ${aspect.group} — ${aspect.subtype}</div>
+      <div style="margin-top:4px"><b>Cores (quantidade)</b>: ${colorList}</div>
+      <div style="margin-top:4px"><b>Ordem de colocação</b>: ${seqLabels || '—'}</div>`;
+    body.appendChild(box);
+  }
+
+  const modal = $('#summaryModal'); if (modal) modal.style.display = 'flex';
+  const sendBtn = $('#sendResults'); if (sendBtn) sendBtn.style.display = (patient ? 'inline-flex' : 'none');
+}
+
+
+    function renderOverallPercentagesRow(){
+  const body = document.querySelector('#summaryBody');
+  const {total, byColor} = overallColorPercentages();
+  const row = document.createElement('div'); row.className='row';
+  const parts = Object.entries(byColor)
+    .sort(([a],[b])=> a.localeCompare(b))
+    .map(([k,v])=> `${k}: ${v.count} (${v.pct}%)`);
+  row.innerHTML = `<div><b>Total (3 pirâmides)</b></div>
+    <div style="margin-top:6px"><b>Cores — %</b>: ${parts.join(' • ') || '—'} <span class="small">(N=${total})</span></div>`;
+  body.appendChild(row);
+}
+
+
+    // ===== Inicialização =====
+    function init(){
+      enforceActiveBoardProgression();
+      buildPaletteSide();
+      buildActivePyramid();
+      enableTrash();
+      const nextBtn = $('#nextBoard'); if(nextBtn){ nextBtn.addEventListener('click', ()=>{ if(activeBoard<3){ if(isBoardComplete(activeBoard)) goBoard(activeBoard+1); } else { if(allBoardsComplete()) showSummary(); } }); }
+      const closeBtn = $('#closeSummary'); if(closeBtn){ closeBtn.addEventListener('click', ()=> { const m=$('#summaryModal'); if(m) m.style.display='none'; }); }
+      const backdrop = $('#summaryModal'); if(backdrop){ backdrop.addEventListener('click', (e)=>{ if(e.target.id==='summaryModal'){ backdrop.style.display='none'; } }); }
+    }
+
+    if(document.readyState === 'loading'){
+      document.addEventListener('DOMContentLoaded', init);
+    } else {
+      init();
+    }
+function buildPayload(){
+  const {total, byColor} = overallColorPercentages();
+  const proc = processoExecucao();
+  return {
+    result_id: `${(patient&&patient.cpf)||'anon'}_${CODE}_${Date.now()}`,
+    token: TOKEN || '',
+    cpf: (patient&&patient.cpf)||'',
+    code: CODE,
+    source: 'pfister_tpc_e1',
+    submitted_at: new Date().toISOString(),
+    processo: proc.tipo,
+    percent_by_color_json: JSON.stringify(byColor),
+    total_celulas: total,
+    // sequências — SOMENTE rótulos
+    seq_b1: placementSequenceLabels(1).join(', '),
+    seq_b2: placementSequenceLabels(2).join(', '),
+    seq_b3: placementSequenceLabels(3).join(', '),
+    // imagens PNG base64
+    img_b1_png: pyramidPngDataUrl(1),
+    img_b2_png: pyramidPngDataUrl(2),
+    img_b3_png: pyramidPngDataUrl(3)
+  };
+}
+
+    // ===== Testes rápidos (console) =====
+    (function(){
+      const assert=(name,cond)=>{ (cond?console.log('✅',name):console.error('❌',name)); };
+      // 1) Ajuste vertical por 2ª colocação
+      (function(){
+        const b=1; const oldSeq=boardSeq[b], oldStep=boardStep[b]; boardSeq[b]=[]; boardStep[b]=0;
+        const push=(r,c)=>{ boardStep[b]+=1; boardSeq[b].push({step:boardStep[b],row:r,col:c,color:'azul',shade:0,hex:'#00f'}); };
+        push(2,1); push(4,1); // 2ª abaixo => Descendente
+        const p=analyzePlacementForBoard(b); assert('Vertical: Descendente (2ª abaixo)', p.vertical==='Descendente');
+        boardSeq[b]=[]; boardStep[b]=0; push(4,1); push(1,1); // 2ª acima => Ascendente
+        const q=analyzePlacementForBoard(b); assert('Vertical: Ascendente (2ª acima)', q.vertical==='Ascendente');
+        boardSeq[b]=oldSeq; boardStep[b]=oldStep;
+      })();
+
+      // 2) Horizontal 50% regra (>50% Direta)
+      (function(){
+        const b=2; const oldSeq=boardSeq[b], oldStep=boardStep[b]; boardSeq[b]=[]; boardStep[b]=0;
+        const push=(r,c)=>{ boardStep[b]+=1; boardSeq[b].push({step:boardStep[b],row:r,col:c,color:'vermelho',shade:0,hex:'#f00'}); };
+        // mesma linha: L->R 3 vezes, R->L 1 vez => Direta
+        push(5,1); push(5,2); push(5,3); push(5,2); push(5,4); push(5,5);
+        const p=analyzePlacementForBoard(b); assert('Horizontal: Direta (>50%)', p.horizontal==='Direta');
+        boardSeq[b]=oldSeq; boardStep[b]=oldStep;
+      })();
+
+      // 3) Horizontal 50/50 => Alternada
+      (function(){
+        const b=2; const oldSeq=boardSeq[b], oldStep=boardStep[b]; boardSeq[b]=[]; boardStep[b]=0;
+        const push=(r,c)=>{ boardStep[b]+=1; boardSeq[b].push({step:boardStep[b],row:r,col:c,color:'vermelho',shade:0,hex:'#f00'}); };
+        push(4,3); push(4,2); // RL
+        push(4,2); push(4,3); // LR
+        const p=analyzePlacementForBoard(b); assert('Horizontal: Alternada (50/50)', p.horizontal==='Alternada');
+        boardSeq[b]=oldSeq; boardStep[b]=oldStep;
+      })();
+
+      // 4) Simetria por extremos (precisa 2 linhas)
+      (function(){
+        const b=3; const oldSeq=boardSeq[b], oldStep=boardStep[b]; boardSeq[b]=[]; boardStep[b]=0;
+        const push=(r,c)=>{ boardStep[b]+=1; boardSeq[b].push({step:boardStep[b],row:r,col:c,color:'verde',shade:0,hex:'#0f0'}); };
+        push(3,1); push(3,3); // consecutivos em 3
+        push(4,2); // ruído
+        push(5,5); push(5,1); // consecutivos em 5 (invertido)
+        const p=analyzePlacementForBoard(b); assert('Simétrica (extremos)', p.simetrica===true);
+        boardSeq[b]=oldSeq; boardStep[b]=oldStep;
+      })();
+
+      // 5) Diagonal principal 1A..5E
+      (function(){
+        const b=1; const backupBoards = JSON.parse(JSON.stringify(BOARDS_STATE));
+        BOARDS_STATE[b] = {cells:[]};
+        const put=(r,c)=>{ BOARDS_STATE[b].cells.push({slot:`${r}-${c}`, key:'azul', label:'Azul', hex:'#00f', shadeIndex:0, step:1}); };
+        put(1,1); put(2,2); put(3,3); put(4,4); put(5,5);
+        const p=analyzePlacementForBoard(b); assert('Diagonal (principal)', p.diagonal===true);
+        BOARDS_STATE = backupBoards;
+      })();
+
+      // 6) Diagonal coluna A (1A..5A)
+      (function(){
+        const b=2; const backupBoards = JSON.parse(JSON.stringify(BOARDS_STATE));
+        BOARDS_STATE[b] = {cells:[]};
+        const put=(r,c)=>{ BOARDS_STATE[b].cells.push({slot:`${r}-${c}`, key:'azul', label:'Azul', hex:'#00f', shadeIndex:0, step:1}); };
+        put(1,1); put(2,1); put(3,1); put(4,1); put(5,1);
+        const p=analyzePlacementForBoard(b); assert('Diagonal (coluna A)', p.diagonal===true);
+        BOARDS_STATE = backupBoards;
+      })();
+
+      // 7) Em manto (processo): perímetro antes do centro
+      (function(){
+        const b=1; const oldSeq=boardSeq[b], oldStep=boardStep[b]; boardSeq[b]=[]; boardStep[b]=0;
+        const push=(r,c)=>{ boardStep[b]+=1; boardSeq[b].push({step:boardStep[b],row:r,col:c,color:'azul',shade:0,hex:'#00f'}); };
+        // perímetro primeiro (alguns exemplos): 5A,5E,4A,4D
+        push(5,1); push(5,5); push(4,1); push(4,4);
+        // depois o primeiro centro: 5C
+        push(5,3);
+        const p=analyzePlacementForBoard(b); assert('Em manto (processo)', p.mantoProcess===true);
+        boardSeq[b]=oldSeq; boardStep[b]=oldStep;
+      })();
+
+      // 8) Live analysis oculto (front)
+      (function(){
+        const el = document.querySelector('#analysis');
+        const empty = !el || el.innerHTML.trim()==='';
+        assert('Análise oculta durante montagem', empty===true);
+      })();
+
+      // 9) CSS var definida para tamanho
+      (function(){
+        setCellSize();
+        const v = getComputedStyle(document.documentElement).getPropertyValue('--cell-size');
+        const ok = !!v && /px/.test(v);
+        assert('CSS --cell-size definida', ok);
+      })();
+
+      console.log('\nDica: conclua as 3 pirâmides para ver o resumo final.');
+    })();
+
+    function drawPyramidCanvas(boardIndex, cell=40, gap=2, pad=10){
+  const rows = [1,2,3,4,5];
+  const W = pad*2 + (5*cell) + (4*gap);
+  const H = pad*2 + (5*cell) + (4*gap);
+  const cnv = document.createElement('canvas'); cnv.width=W; cnv.height=H;
+  const ctx = cnv.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0,0,W,H);
+  const grid = buildGridFromBoard(boardIndex);
+  rows.forEach((n,rIdx)=>{
+    const row = grid[rIdx];
+    const rowWidth = n*cell + (n-1)*gap;
+    const startX = Math.round((W - rowWidth)/2);
+    const y = pad + rIdx*(cell+gap);
+    for(let c=0;c<n;c++){
+      const x = startX + c*(cell+gap);
+      ctx.fillStyle = row[c]? (row[c].hex || '#cccccc') : '#ffffff';
+      ctx.strokeStyle = '#d1d5db'; ctx.lineWidth = 1;
+      ctx.fillRect(x,y,cell,cell);
+      ctx.strokeRect(x+0.5,y+0.5,cell-1,cell-1);
+    }
+  });
+  return cnv;
+}
+const pyramidPngDataUrl = (b)=> drawPyramidCanvas(b).toDataURL('image/png');
+
+
+async function sendResults(){
+  const statusEl = document.querySelector('#sendStatus'); // opcional (usa no modal)
+  const btn = document.querySelector('#sendResults');
+  try{
+    if(!TOKEN) throw new Error('Link inválido (sem token).');
+    if(!patient) throw new Error('Sessão inválida.');
+    if(!allBoardsComplete()) throw new Error('Finalize as 3 pirâmides.');
+
+    if(statusEl) statusEl.textContent = 'Enviando…';
+    if(btn) btn.disabled = true;
+
+    // dupla checagem anti-duplicado
+    const again = await sheetSearch(SHEETS.SCORES, { cpf: patient.cpf, code: CODE });
+    if(again && again.length){
+      if(statusEl) statusEl.textContent = 'Já enviado anteriormente. Voltando ao portal…';
+      else setBox("#alert","Já enviado anteriormente. Voltando ao portal…","ok");
+      setTimeout(goPortalWithToken, 1200);
+      return;
+    }
+
+    // cria linha de resultado (mantém seu payload com imagens)
+    await sheetCreate(SHEETS.SCORES, buildPayload());
+
+    // marca como FEITO no Patients (iguais ao outro fluxo)
+    const updates = {};
+    // mantém suporte a RELEASE_KEYS, se você usa isso em outros lugares
+    (RELEASE_KEYS.map(k=>`${k}_FEITO`)).forEach(k=>{ updates[k] = "sim"; });
+    // garante flags padronizadas por CODE
+    updates[`${CODE}_FEITO`] = "sim";
+    updates[`${CODE}_FEITO_AT`] = new Date().toISOString();
+    await sheetPatchBy(SHEETS.PATIENTS, "cpf", patient.cpf, updates);
+
+    if(statusEl) statusEl.textContent = 'Formulário enviado. Voltando ao portal…';
+    else setBox("#alert","Formulário enviado. Voltando ao portal…","ok");
+    setTimeout(goPortalWithToken, 1200);
+
+  }catch(err){
+    console.error(err);
+    if(statusEl) statusEl.textContent = err.message || 'Falha ao enviar.';
+    else setBox("#alert", err.message || 'Falha ao enviar.', 'err');
+    if(btn) btn.disabled = false;
+  }
+}
+
+document.addEventListener('click', (e)=>{
+  if(e.target && e.target.id==='sendResults'){ sendResults(); }
+});
+
+  </script>
+</body>
+</html>
