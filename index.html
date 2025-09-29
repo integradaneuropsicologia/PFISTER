@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pfister (TPC) — Etapa 1: Paleta & 1 Pirâmide por vez</title>
+  <title>Pirâmide Pfister</title>
   <style>
     :root{
       --cell-size: 86px;
@@ -81,7 +81,7 @@
 <body>
   <header>
     <div class="wrap" style="display:flex; align-items:center; gap:16px; justify-content:space-between">
-      <h1>Pfister (TPC) — Etapa 1</h1>
+      <h1>Pirâmide Pfister</h1>
       <div class="toolbar" aria-label="Navegação" style="display:flex; gap:10px">
         <button class="btn primary" id="nextBoard" style="display:none">Próxima pirâmide</button>
       </div>
@@ -160,9 +160,6 @@ function hideBox(sel){
   const el = document.querySelector(sel); if(el){ el.style.display="none"; el.textContent=""; }
 }
 
-// mantém seus GET/sheetSearch/sheetCreate/sheetPatchBy como estão
-// (opcional) se quiser padronizar como no outro arquivo, crie POST/PATCH wrappers.
-// Atualize APENAS o redirecionamento para sempre carregar o token:
 function goPortalWithToken(){
   const TOKEN = qs("token");
   try{
@@ -181,6 +178,7 @@ const SHEETS = { PATIENTS:"Patients", TOKENS:"LinkTokens", SCORES:"Scores_PFISTE
 const CODE = "PFISTER";
 const PORTAL_URL = "https://integradaneuropsicologia.github.io/formularios/";
 const RELEASE_KEYS = ["PFISTER"];
+const UPLOAD_URL = "https://script.google.com/macros/s/AKfycbzyrrgdJvm7dQ_xK1-ohNeGBspTXDD_pmFP3MIiaoPd3pl19TyvKrSk-U2UswjTDSix/exec";
 
 const TOKEN = qs("token");
 async function GET(url){ const r=await fetch(url); if(!r.ok) throw new Error("HTTP "+r.status); return r.json(); }
@@ -935,6 +933,18 @@ function buildPayload(){
 }
 const pyramidPngDataUrl = (b)=> drawPyramidCanvas(b).toDataURL('image/png');
 
+async function uploadDataUrl(filename, dataUrl){
+  const r = await fetch(UPLOAD_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename, dataUrl })
+  });
+  const j = await r.json().catch(()=> ({}));
+  if(!r.ok || !j?.url){
+    throw new Error(j?.error || "Falha no upload da imagem");
+  }
+  return j.url; // link público (uc?export=view&id=...)
+}
 
 async function sendResults(){
   const statusEl = document.querySelector('#sendStatus'); // opcional (usa no modal)
@@ -947,7 +957,6 @@ async function sendResults(){
     if(statusEl) statusEl.textContent = 'Enviando…';
     if(btn) btn.disabled = true;
 
-    // dupla checagem anti-duplicado
     const again = await sheetSearch(SHEETS.SCORES, { cpf: patient.cpf, code: CODE });
     if(again && again.length){
       if(statusEl) statusEl.textContent = 'Já enviado anteriormente. Voltando ao portal…';
@@ -955,15 +964,33 @@ async function sendResults(){
       setTimeout(goPortalWithToken, 1200);
       return;
     }
+// cria linha de resultado (mantém seu payload com imagens)
+const payload = buildPayload();
 
-    // cria linha de resultado (mantém seu payload com imagens)
+// >>> ADICIONE: preencher a coluna 'categoria'
+payload.categoria = "PFISTER (TPC) — Etapa 1";
+
+// >>> ADICIONE: gerar PNGs e subir para obter links públicos
+const [u1, u2, u3] = await Promise.all([
+  uploadDataUrl(`pfister_${CPF || patient.cpf}_b1.png`, payload.img_b1_png),
+  uploadDataUrl(`pfister_${CPF || patient.cpf}_b2.png`, payload.img_b2_png),
+  uploadDataUrl(`pfister_${CPF || patient.cpf}_b3.png`, payload.img_b3_png),
+]);
+
+// >>> ADICIONE: salvar os links (e opcionalmente remover os base64 do payload)
+payload.img_b1_url = u1;
+payload.img_b2_url = u2;
+payload.img_b3_url = u3;
+delete payload.img_b1_png;
+delete payload.img_b2_png;
+delete payload.img_b3_png;
+
+// >>> ENVIO
+await sheetCreate(SHEETS.SCORES, payload);
+
     await sheetCreate(SHEETS.SCORES, buildPayload());
-
-    // marca como FEITO no Patients (iguais ao outro fluxo)
     const updates = {};
-    // mantém suporte a RELEASE_KEYS, se você usa isso em outros lugares
     (RELEASE_KEYS.map(k=>`${k}_FEITO`)).forEach(k=>{ updates[k] = "sim"; });
-    // garante flags padronizadas por CODE
     updates[`${CODE}_FEITO`] = "sim";
     updates[`${CODE}_FEITO_AT`] = new Date().toISOString();
     await sheetPatchBy(SHEETS.PATIENTS, "cpf", patient.cpf, updates);
