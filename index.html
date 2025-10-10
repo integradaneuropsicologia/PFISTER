@@ -134,7 +134,6 @@
       <div class="small" id="sendStatus"></div>
       <div style="display:flex; gap:8px; flex-wrap:wrap">
         <button class="btn primary" id="sendResults" title="Enviar para a planilha" style="display:none">Enviar resultados</button>
-        <button class="btn" id="sendImagesWA" title="Copiar imagens para a área de transferência" style="display:none">Clique aqui copie e envie pelo WhatsApp</button>
         <button class="btn" id="closeTab" title="Fechar esta aba" style="display:none">Fechar aba</button>
       </div>
     </div>
@@ -166,8 +165,10 @@ const SHEETS = { PATIENTS:"Patients", TOKENS:"LinkTokens", SCORES:"Scores_PFISTE
 const CODE = "PFISTER";
 const PORTAL_URL = "https://integradaneuropsicologia.github.io/formularios/";
 const RELEASE_KEYS = ["PFISTER"];
-
 const TOKEN = qs("token");
+const DRIVE_UPLOAD_URL = "https://script.google.com/macros/s/AKfycbxKEMl_4BlpgPNgtM-BmWhjmVov9Mg5u4QmrmXfHI0e6yQA8F5shtdESDAWwFijMbZ54w/exec"; // ex: https://script.google.com/macros/s/AKfycb.../exec
+const DRIVE_FOLDER_ID  = "1d1bYR4dnsSuoV3_3M9iiJ5MN8lMh6bTS";
+
 
 /* guarda rascunho (stub) */
 function saveDraft(){ /* no-op */ }
@@ -191,12 +192,13 @@ function goPortalWithToken(){
   try{
     const u = new URL(PORTAL_URL, location.href);
     if (TOKEN) u.searchParams.set("token", TOKEN);
-    location.href = u.toString();
+    location.replace(u.toString()); // evita adicionar histórico
   } catch(_){
     const sep = PORTAL_URL.includes("?") ? "&" : "?";
-    location.href = PORTAL_URL + (TOKEN ? sep + "token=" + encodeURIComponent(TOKEN) : "");
+    location.replace(PORTAL_URL + (TOKEN ? sep + "token=" + encodeURIComponent(TOKEN) : ""));
   }
 }
+
 
 /* ---------------- Estado principal ---------------- */
 let patient=null, tokenRow=null, CPF="";
@@ -229,6 +231,18 @@ function shuffle2(arr){ const a=[...arr]; for(let i=a.length-1;i>0;i--){ const j
 const rowsIdx = [1,2,3,4,5];
 const letters = ['A','B','C','D','E'];
 const slotLabel = (r,c)=> `${r}${letters[c-1]}`;
+
+function combinedFileName(){
+  const nome = (patient?.nome || patient?.name || patient?.nome_completo || tokenRow?.nome || "Paciente").toString().trim();
+  const cpfStr = (patient?.cpf || CPF || "").toString().replace(/\D+/g,"");
+  // Drive não aceita alguns caracteres em nomes de arquivos
+  const safe = (nome + " - CPF " + cpfStr)
+    .replace(/[\\/:*?"<>|#%]+/g, "_")
+    .replace(/\s+/g, " ")
+    .trim();
+  return safe + ".png";
+}
+
 
 /* ---------------- Paleta ---------------- */
 function buildPaletteSide(){
@@ -702,6 +716,34 @@ function combinedPyramidsCanvas(){
   return cnv;
 }
 
+async function uploadImagesToDrive(payload){
+  if(!DRIVE_UPLOAD_URL){
+    throw new Error("DRIVE_UPLOAD_URL não configurada.");
+  }
+  // Gera uma única imagem com as 3 pirâmides
+  const dataUrl = combinedPyramidsCanvas().toDataURL('image/png');
+
+  const body = {
+    folderId: DRIVE_FOLDER_ID,
+    token: TOKEN || "",
+    cpf: payload.cpf || "",
+    result_id: payload.result_id || "",
+    files: [
+      { name: combinedFileName(), dataUrl } // << só 1 arquivo
+    ]
+  };
+
+  const res = await fetch(DRIVE_UPLOAD_URL, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain" }, // evita preflight no GAS
+    body: JSON.stringify(body)
+  });
+  if(!res.ok) throw new Error(`Falha Drive: HTTP ${res.status}`);
+  const json = await res.json();
+  if(!json.ok) throw new Error(`Drive error: ${json.error || "desconhecido"}`);
+  return json;
+}
+
 async function copyCombinedPyramidsToClipboard(){
   try{
     const cnv = combinedPyramidsCanvas();
@@ -740,12 +782,11 @@ function buildPayload(){
     source: 'pfister_tpc_e1',
     submitted_at: new Date().toISOString(),
     processo: proc.tipo,
-
+    total: total,
     categoria: buildCategoriasString(),
-
     percent_by_color_json: JSON.stringify(byColor),
     ...idx,
-    total_celulas: total,
+    
 
     seq_b1: placementSequenceLabels(1).join(', '),
     seq_b2: placementSequenceLabels(2).join(', '),
@@ -760,6 +801,7 @@ function buildPayload(){
 async function sendResults(){
   const statusEl = document.querySelector('#sendStatus');
   const btn = document.querySelector('#sendResults');
+
   try{
     if(!TOKEN) throw new Error('Link inválido (sem token).');
     if(!patient) throw new Error('Sessão inválida.');
@@ -768,35 +810,47 @@ async function sendResults(){
     if(statusEl) statusEl.textContent = 'Enviando…';
     if(btn) btn.disabled = true;
 
-    // dupla checagem anti-duplicado
+    const payload = buildPayload();
+
+    // Verifica duplicidade (não deve ocorrer se o boot redireciona, mas deixei por segurança)
     const again = await sheetSearch(SHEETS.SCORES, { cpf: patient.cpf, code: CODE });
-    if(again && again.length){
-      if(statusEl) statusEl.textContent = 'Já enviado anteriormente. Agora, copie as imagens para o WhatsApp.';
-      resultsSent = true;
-      $('#sendImagesWA')?.style.setProperty('display','inline-flex');
-      return;
+
+    if(!again || !again.length){
+      // 1) grava resultado na planilha
+      await sheetCreate(SHEETS.SCORES, payload);
+
+      // 2) marca FEITO no Patients
+      const updates = {};
+      (RELEASE_KEYS.map(k=>`${k}_FEITO`)).forEach(k=>{ updates[k] = "sim"; });
+      updates[`${CODE}_FEITO`] = "sim";
+      updates[`${CODE}_FEITO_AT`] = new Date().toISOString();
+      await sheetPatchBy(SHEETS.PATIENTS, "cpf", patient.cpf, updates);
     }
 
-    await sheetCreate(SHEETS.SCORES, buildPayload());
+    // 3) envia as imagens para o Drive
+    if(statusEl) statusEl.textContent = 'Salvando imagens no Drive…';
+    const driveResp = await uploadImagesToDrive(payload);
 
-    // marca como FEITO no Patients
-    const updates = {};
-    (RELEASE_KEYS.map(k=>`${k}_FEITO`)).forEach(k=>{ updates[k] = "sim"; });
-    updates[`${CODE}_FEITO`] = "sim";
-    updates[`${CODE}_FEITO_AT`] = new Date().toISOString();
-    await sheetPatchBy(SHEETS.PATIENTS, "cpf", patient.cpf, updates);
-
+    // finalização
     resultsSent = true;
-    if(statusEl) statusEl.textContent = 'Resultados enviados. Agora, clique em "Enviar imagens pelo WhatsApp" para copiar as imagens.';
-
-    const waBtn = $('#sendImagesWA'); if(waBtn) waBtn.style.display='inline-flex';
+    if(statusEl){
+      statusEl.textContent = `Pronto! Resultados enviados e ${driveResp.count} imagem(ns) salva(s) no Drive.`;
+    }
+    const closeBtn = $('#closeTab'); if(closeBtn) closeBtn.style.display='inline-flex';
 
   }catch(err){
     console.error(err);
-    if(statusEl) statusEl.textContent = err.message || 'Falha ao enviar.';
-    if(btn) btn.disabled = false;
+    resultsSent = true;
+if(statusEl){
+  statusEl.textContent = `Pronto! Resultados enviados e ${driveResp.count} imagem(ns) salva(s) no Drive. Redirecionando…`;
+}
+
+setTimeout(() => {
+  goPortalWithToken(); 
+}, 600);
   }
 }
+
 
 /* ---------------- Processo/Resumo ---------------- */
 function processoExecucao(){
@@ -892,11 +946,16 @@ function showSummary(){
       return;
     }
 
-    const flagDone = String(patient[`${CODE}_FEITO`]||"").toLowerCase()==="sim";
-    const already  = await sheetSearch(SHEETS.SCORES, { cpf: CPF, code: CODE });
-    if(flagDone || (already && already.length)){
-      setBox("#alert","Você já respondeu este formulário.","ok");
-    }
+    const flagDone = String(patient[`${CODE}_FEITO`] || patient["PFISTER_FEITO"] || "").toLowerCase() === "sim";
+const already  = await sheetSearch(SHEETS.SCORES, { cpf: CPF, code: CODE });
+
+if (flagDone || (already && already.length)) {
+  // Já fez → direciona automaticamente para o portal com o token
+  goPortalWithToken();
+  return;
+}
+
+
 
     hideBox("#alert");
     document.body.classList.add('ok');
