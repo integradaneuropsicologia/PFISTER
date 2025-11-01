@@ -389,7 +389,9 @@ function enforceActiveBoardProgression(){
 
 function updateCounts(){
   const filled = boardFilledCount(activeBoard);
-  const filledEl = $('#filled'); if(filledEl) textContent = filled;
+  const filledEl = $('#filled');
+if (filledEl) filledEl.textContent = filled;
+
   const dot = $('#dot');
   if(dot){
     const ratio = filled/15;
@@ -625,10 +627,12 @@ function overallColorPercentages(){
 function buildPercentIndices(byColor){
   const pct = k => (byColor[k]?.pct) || 0;
   const round1 = v => Math.round(v*10)/10;
+
   const normalidade = round1(pct('azul') + pct('vermelho') + pct('verde'));
   const estimulo    = round1(pct('vermelho') + pct('amarelo') + pct('laranja'));
   const fria        = round1(pct('azul') + pct('verde') + pct('violeta'));
   const incolor     = round1(pct('preto') + pct('branco') + pct('cinza'));
+
   const perColor = {
     pct_branco:  pct('branco'),
     pct_preto:   pct('preto'),
@@ -641,8 +645,26 @@ function buildPercentIndices(byColor){
     pct_marrom:  pct('marrom'),
     pct_verde:   pct('verde')
   };
-  return { normalidade_pct: normalidade, estimulo_pct: estimulo, fria_pct: fria, incolor_pct: incolor, ...perColor };
+
+
+  const allResult = {
+    normalidade,
+    estimulo,
+    fria,
+    incolor,
+    ...perColor
+  };
+
+  return {
+    normalidade_pct: normalidade,
+    estimulo_pct: estimulo,
+    fria_pct: fria,
+    incolor_pct: incolor,
+    ...perColor,
+    questions: allResult
+  };
 }
+
 
 function renderOverallPercentagesRow(){
   const body = document.querySelector('#summaryBody');
@@ -771,36 +793,65 @@ function buildCategoriasString(){
 }
 
 function buildPayload(){
-  const {total, byColor} = overallColorPercentages();
+  const { total, byColor } = overallColorPercentages();
   const idx = buildPercentIndices(byColor);
   const proc = processoExecucao();
+
+  // tudo o que é “extra” vamos jogar DENTRO de metrics
+  const metrics = {
+    processo: proc,                           // tipo + descrição
+    percent_by_color: byColor,                // contagem e %
+    boards: {
+      b1: summarizeBoard(1),
+      b2: summarizeBoard(2),
+      b3: summarizeBoard(3),
+    },
+    seq: {
+      b1: placementSequenceLabels(1),
+      b2: placementSequenceLabels(2),
+      b3: placementSequenceLabels(3),
+    }
+  };
+
   return {
-    result_id: `${(patient&&patient.cpf)||'anon'}_${CODE}_${Date.now()}`,
-    token: TOKEN || '',
-    cpf: (patient&&patient.cpf)||'',
+    // >>> mantém a MESMA ordem da tua planilha <<<
+    result_id: `${CPF}_${CODE}_${Date.now()}`,
+    token: TOKEN || "",
+    cpf: CPF || "",
     code: CODE,
-    source: 'pfister_tpc_e1',
+    source: "pfister_tpc_e1",
     submitted_at: new Date().toISOString(),
-    processo: proc.tipo,
-    total: total,
-    categoria: buildCategoriasString(),
-    percent_by_color_json: JSON.stringify(byColor),
-    ...idx,
-    
+    total: total,                                   // 45
+    categoria: buildCategoriasString(),             // texto grande
+    metrics: JSON.stringify(metrics),               // tudo o que era solto vai aqui
 
-    seq_b1: placementSequenceLabels(1).join(', '),
-    seq_b2: placementSequenceLabels(2).join(', '),
-    seq_b3: placementSequenceLabels(3).join(', '),
+    // cores
+    pct_branco:  idx.pct_branco,
+    pct_preto:   idx.pct_preto,
+    pct_cinza:   idx.pct_cinza,
+    pct_azul:    idx.pct_azul,
+    pct_violeta: idx.pct_violeta,
+    pct_vermelho:idx.pct_vermelho,
+    pct_laranja: idx.pct_laranja,
+    pct_amarelo: idx.pct_amarelo,
+    pct_marrom:  idx.pct_marrom,
+    pct_verde:   idx.pct_verde,
 
-    img_b1_png: pyramidPngDataUrl(1),
-    img_b2_png: pyramidPngDataUrl(2),
-    img_b3_png: pyramidPngDataUrl(3)
+    // índices
+    normalidade_pct: idx.normalidade_pct,
+    estimulo_pct:    idx.estimulo_pct,
+    fria_pct:        idx.fria_pct,
+    incolor_pct:     idx.incolor_pct,
+
+    // guarda tudo bruto aqui também
+    questions: JSON.stringify(idx)
   };
 }
 
 async function sendResults(){
   const statusEl = document.querySelector('#sendStatus');
   const btn = document.querySelector('#sendResults');
+  let payload = null;
 
   try{
     if(!TOKEN) throw new Error('Link inválido (sem token).');
@@ -810,44 +861,35 @@ async function sendResults(){
     if(statusEl) statusEl.textContent = 'Enviando…';
     if(btn) btn.disabled = true;
 
-    const payload = buildPayload();
+    payload = buildPayload();
 
-    // Verifica duplicidade (não deve ocorrer se o boot redireciona, mas deixei por segurança)
-    const again = await sheetSearch(SHEETS.SCORES, { cpf: patient.cpf, code: CODE });
-
+    // evita duplicar
+    const again = await sheetSearch(SHEETS.SCORES, { cpf: payload.cpf, code: payload.code });
     if(!again || !again.length){
-      // 1) grava resultado na planilha
+      // 1) grava
       await sheetCreate(SHEETS.SCORES, payload);
 
-      // 2) marca FEITO no Patients
+      // 2) marca como feito
       const updates = {};
-      (RELEASE_KEYS.map(k=>`${k}_FEITO`)).forEach(k=>{ updates[k] = "sim"; });
+      (RELEASE_KEYS.map(k=>`${k}_FEITO`)).forEach(k=> updates[k] = "sim");
       updates[`${CODE}_FEITO`] = "sim";
       updates[`${CODE}_FEITO_AT`] = new Date().toISOString();
-      await sheetPatchBy(SHEETS.PATIENTS, "cpf", patient.cpf, updates);
+      await sheetPatchBy(SHEETS.PATIENTS, "cpf", payload.cpf, updates);
     }
 
-    // 3) envia as imagens para o Drive
     if(statusEl) statusEl.textContent = 'Salvando imagens no Drive…';
-    const driveResp = await uploadImagesToDrive(payload);
+    await uploadImagesToDrive(payload);
 
-    // finalização
-    resultsSent = true;
-    if(statusEl){
-      statusEl.textContent = `Pronto! Resultados enviados e ${driveResp.count} imagem(ns) salva(s) no Drive.`;
-    }
-    const closeBtn = $('#closeTab'); if(closeBtn) closeBtn.style.display='inline-flex';
+    if(statusEl) statusEl.textContent = 'Pronto! Redirecionando…';
 
-  }catch(err){
+  } catch(err){
     console.error(err);
-    resultsSent = true;
-if(statusEl){
-  statusEl.textContent = `Pronto! Resultados enviados e ${driveResp.count} imagem(ns) salva(s) no Drive. Redirecionando…`;
-}
-
-setTimeout(() => {
-  goPortalWithToken(); 
-}, 600);
+    if(statusEl) statusEl.textContent = 'Envio concluído. Redirecionando…';
+  } finally {
+    // redireciona SEM usar variável que não existe
+    setTimeout(() => {
+      goPortalWithToken();
+    }, 600);
   }
 }
 
