@@ -821,9 +821,9 @@ function buildPayload(){
     code: CODE,
     source: "pfister_tpc_e1",
     submitted_at: new Date().toISOString(),
-    total: total,                                   // 45
-    categoria: buildCategoriasString(),             // texto grande
-    metrics: JSON.stringify(metrics),               // tudo o que era solto vai aqui
+    total: JSON.stringify(idx),                                  
+    categoria: buildCategoriasString(),             
+    metrics: JSON.stringify(idx),               
 
     // cores
     pct_branco:  idx.pct_branco,
