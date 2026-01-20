@@ -792,6 +792,56 @@ function buildCategoriasString(){
   return parts.join(' | ');
 }
 
+// 1) Formata em: "1. Pergunta?: Resposta | 2. ... "
+function fmtQuestionsPipe(items){
+  let n = 0;
+  return (items || [])
+    .filter(it => it && it.q)
+    .map(it => {
+      n++;
+      const q = String(it.q).trim();
+      const q2 = q.endsWith('?') ? q : (q + '?');
+      const a = (it.a === null || it.a === undefined) ? '' : String(it.a).trim();
+      return `${n}. ${q2}: ${a}`;
+    })
+    .join(' | ');
+}
+
+function round1(v){
+  const num = Number(v);
+  if (!Number.isFinite(num)) return v;
+  return Math.round(num * 10) / 10;
+}
+
+// 2) Específico deste Pfister: transforma "idx" em lista numerada (mesmos dados, só que legíveis)
+function questionsFromPfisterIdx(idx){
+  const order = [
+   ['pct_azul',    'Azul (%)'],  
+   ['pct_vermelho','Vermelho (%)'],
+   ['pct_verde',   'Verde (%)'],
+   ['pct_violeta', 'Violeta (%)'],
+   ['pct_laranja', 'Laranja (%)'],
+   ['pct_amarelo', 'Amarelo (%)'],
+   ['pct_marrom',  'Marrom (%)'],
+   ['pct_preto',   'Preto (%)'],
+   ['pct_branco',  'Branco (%)'],
+   ['pct_cinza',   'Cinza (%)'],
+  
+   ['normalidade_pct', 'Normalidade (%)'],
+   ['estimulo_pct',    'Estímulo (%)'],
+   ['fria_pct',        'Fria (%)'],
+   ['incolor_pct',     'Incolor (%)'],
+    
+  ];
+
+  const items = order
+    .filter(([k]) => idx && idx[k] !== undefined)
+    .map(([k, label]) => ({ q: label, a: round1(idx[k]) }));
+
+  return fmtQuestionsPipe(items);
+}
+
+
 function buildPayload(){
   const { total, byColor } = overallColorPercentages();
   const idx = buildPercentIndices(byColor);
@@ -821,9 +871,9 @@ function buildPayload(){
     code: CODE,
     source: "pfister_tpc_e1",
     submitted_at: new Date().toISOString(),
-    total: JSON.stringify(idx),                                  
+    total: questionsFromPfisterIdx(idx),                                  
     categoria: buildCategoriasString(),             
-    metrics: JSON.stringify(idx),               
+    metrics:"", // JSON.stringify(idx),               
 
     // cores
     pct_branco:  idx.pct_branco,
@@ -844,7 +894,8 @@ function buildPayload(){
     incolor_pct:     idx.incolor_pct,
 
     // guarda tudo bruto aqui também
-    questions: JSON.stringify(idx)
+    questions: questionsFromPfisterIdx(idx)
+
   };
 }
 
